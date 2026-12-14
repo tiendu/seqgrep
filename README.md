@@ -3,6 +3,15 @@
 `seqgrep` searches nucleotide and amino-acid records in FASTA or FASTQ files.
 It has no runtime dependencies outside the Python standard library.
 
+## Persistent motif index (v0.5)
+
+```bash
+seqgrep build-index genome.fa.gz genome.sgi
+seqgrep ATGNNRY genome.sgi --ambig-mode query --revcomp
+seqgrep ATGC genome.sgi --region chr21:1000-2000 --count
+```
+See [indexed search documentation](docs/indexed-search.md) for the API and storage format.
+
 The default is exact nucleotide search:
 
 ```bash

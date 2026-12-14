@@ -18,7 +18,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
 
     parser.add_argument("pattern", help="Sequence pattern, e.g. ATGNNRY or MTEYK")
-    parser.add_argument("input", type=Path, help="FASTA/FASTQ input, optionally gzip")
+    parser.add_argument("input", type=Path, help="FASTA/FASTQ input or persistent index directory")
     parser.add_argument(
         "-t",
         "--sequence-type",
@@ -70,6 +70,18 @@ def build_parser() -> argparse.ArgumentParser:
         type=int,
         default=1_000_000,
         help="Candidate starts per multiprocessing job.",
+    )
+    parser.add_argument("--record", help="Indexed reference record name")
+    parser.add_argument(
+        "--region",
+        metavar="RECORD:START-END",
+        help="Indexed search: 1-based inclusive match-start interval",
+    )
+    parser.add_argument("--count", action="store_true", help="Count indexed hits only")
+    parser.add_argument("--limit", type=int, help="Maximum indexed hits to emit")
+    parser.epilog = (
+        "Build: seqgrep build-index reference.fa reference.sgi; "
+        "verify: seqgrep verify-index reference.sgi"
     )
     parser.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
 
