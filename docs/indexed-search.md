@@ -2,7 +2,7 @@
 
 Seqgrep's persistent index is designed for repeated short nucleotide motif queries
 on relatively static references. It is an opt-in path: existing FASTA/FASTQ CLI
-invocations and protein search retain the v0.4 scanning backend. No runtime
+invocations and protein search use a shared native scanning kernel. No runtime
 packages are required. Python 3.11+ is supported by design.
 
 ## Quick start
@@ -25,7 +25,11 @@ an incomplete index. Building requires a writable local filesystem.
 
 Indexed mode uses a single process. `--jobs` must be 1, `--format` must be auto;
 `--chunk-size` has no effect on indexed queries. Existing scanning mode is
-unchanged. Protein and FASTQ are not indexed in this release. `--count` emits one
+available without an index. Exact scans use native bytes.find; IUPAC scans use
+fixed-width overlapping regex with the same compatibility compiler as the index.
+Parallel scans send bounded chunks with right context to workers. Legacy packed
+target codecs have been removed; rolling 2-bit index keys are unchanged. Protein
+and FASTQ are not indexed in this release. `--count` emits one
 integer across the selected records and strands, and cannot be combined with
 `--limit` or `--with-header`.
 

@@ -6,41 +6,16 @@ from pathlib import Path
 import pytest
 
 from seqgrep.alphabets import (
-    NUCLEOTIDE_EXACT_CODES,
-    NUCLEOTIDE_IUPAC_MASKS,
-    NUCLEOTIDE_IUPAC_QUERY_MASKS,
-    NUCLEOTIDE_IUPAC_TARGET_MASKS,
-    PROTEIN_5BIT_CODES,
-    PROTEIN_SYMBOLS,
-    encode_nucleotide_exact,
-    encode_nucleotide_iupac,
-    encode_nucleotide_iupac_query,
-    encode_nucleotide_iupac_target,
-    encode_protein_exact,
     nucleotide_exact_text,
-    pack_nucleotide_2bit,
-    pack_nucleotide_iupac_masks_5bit,
-    pack_protein_5bit,
     protein_exact_text,
     reverse_complement_nucleotide,
-    unpack_nucleotide_2bit,
-    unpack_nucleotide_iupac_mask_5bit,
-    unpack_protein_5bit,
 )
-from seqgrep.chunked import ChunkedProcessMatcher
 from seqgrep.cli import parse_args
-from seqgrep.codecs import (
-    IupacNucleotideCodec,
-    NucleotideCodec,
-    PackedTarget,
-    ProteinCodec,
-    TargetEncoding,
-)
-from seqgrep.exact import ExactMatcher
 from seqgrep.fastx import FastxReader
-from seqgrep.models import AmbigMode, SequenceRecord, Match, SearchQuery, SequenceType
+from seqgrep.index.keys import compatible_symbols
+from seqgrep.models import AmbigMode, Match, SearchQuery, SequenceRecord, SequenceType
 from seqgrep.planner import SearchPlanner
-from seqgrep.window import WindowMatcher
+from seqgrep.scan import NativeMatcher
 
 
 def search_with_planner(
@@ -63,254 +38,40 @@ def hit_values(hits: list[Match]) -> list[tuple[int, int, str]]:
 # ---------------------------------------------------------------------------
 
 
-def test_exact_nucleotide_codes() -> None:
-    expected = bytes(NUCLEOTIDE_EXACT_CODES[symbol] for symbol in "ACGTURYN-.")
-    assert encode_nucleotide_exact("ACGTURYN-.") == expected
-
-
-def test_iupac_nucleotide_query_masks() -> None:
-    expected = bytes(NUCLEOTIDE_IUPAC_QUERY_MASKS[symbol] for symbol in "ACGTRYN-.")
-    assert encode_nucleotide_iupac_query("ACGTRYN-.") == expected
-    assert encode_nucleotide_iupac("ACGTRYN-.") == expected
-    assert NUCLEOTIDE_IUPAC_MASKS is NUCLEOTIDE_IUPAC_QUERY_MASKS
-
-
-def test_iupac_nucleotide_target_masks_are_asymmetric() -> None:
-    assert encode_nucleotide_iupac_target("ACGTUNRY-.") == bytes(
-        NUCLEOTIDE_IUPAC_TARGET_MASKS[symbol] for symbol in "ACGTUNRY-."
-    )
-    assert encode_nucleotide_iupac_target("NRY") == bytes([0, 0, 0])
-
-
-def test_iupac_five_bit_masks_round_trip_for_symmetric_targets() -> None:
-    sequence = "ACGTRYSWKMBDHVN-."
-    packed, length = pack_nucleotide_iupac_masks_5bit(sequence)
-
-    assert len(packed) == (length * 5 + 7) // 8
-    assert [
-        unpack_nucleotide_iupac_mask_5bit(packed, index, length) for index in range(length)
-    ] == [NUCLEOTIDE_IUPAC_QUERY_MASKS[symbol] for symbol in sequence]
-
-
-def test_nucleotide_encoders_normalize_case_and_whitespace() -> None:
-    assert encode_nucleotide_exact("a c\ng\tt") == bytes([0, 1, 2, 3])
-    assert encode_nucleotide_iupac("a c\ng\tt") == bytes([1, 2, 4, 8])
-
-
-def test_nucleotide_encoders_reject_invalid_symbol() -> None:
+def test_alphabet_normalization_and_validation() -> None:
+    assert nucleotide_exact_text("a u\ng") == "ATG"
+    assert protein_exact_text("m t\ne\tyk") == "MTEYK"
     with pytest.raises(ValueError, match="Unsupported nucleotide symbol 'X' at position 3"):
-        encode_nucleotide_exact("ATX")
-
-    with pytest.raises(
-        ValueError,
-        match="Unsupported IUPAC nucleotide query symbol 'X' at position 3",
-    ):
-        encode_nucleotide_iupac_query("ATX")
-
-    with pytest.raises(
-        ValueError,
-        match="Unsupported IUPAC nucleotide target symbol 'X' at position 3",
-    ):
-        encode_nucleotide_iupac_target("ATX")
-
-
-def test_nucleotide_exact_text_treats_u_as_t() -> None:
-    assert nucleotide_exact_text("AUG") == "ATG"
+        nucleotide_exact_text("ATX")
+    with pytest.raises(ValueError, match="Unsupported amino-acid symbol '@' at position 3"):
+        protein_exact_text("MT@K")
 
 
 def test_reverse_complement_supports_ambiguity_and_gaps() -> None:
     assert reverse_complement_nucleotide("ARYN-.") == ".-NRYT"
 
 
-def test_nucleotide_2bit_round_trip() -> None:
-    sequence = "ACGTUACGT"
-    packed, length = pack_nucleotide_2bit(sequence)
-
-    assert length == len(sequence)
-    assert len(packed) == (length + 3) // 4
-    assert [unpack_nucleotide_2bit(packed, index, length) for index in range(length)] == [
-        NUCLEOTIDE_EXACT_CODES[symbol] for symbol in sequence
-    ]
-
-
-def test_nucleotide_2bit_rejects_noncanonical_symbols() -> None:
-    with pytest.raises(
-        ValueError,
-        match="2-bit nucleotide encoding only supports A, C, G, T, or U",
-    ):
-        pack_nucleotide_2bit("ATGN")
-
-
-def test_protein_alphabet_fits_five_bits() -> None:
-    assert len(PROTEIN_5BIT_CODES) == len(PROTEIN_SYMBOLS)
-    assert len(PROTEIN_5BIT_CODES) <= 32
-    assert max(PROTEIN_5BIT_CODES.values()) <= 0b11111
-
-
-def test_protein_query_codes() -> None:
-    sequence = "MTEYKLVVVG"
-    assert encode_protein_exact(sequence) == bytes(
-        PROTEIN_5BIT_CODES[symbol] for symbol in sequence
-    )
-
-
-def test_protein_5bit_round_trip_full_alphabet() -> None:
-    sequence = "".join(PROTEIN_SYMBOLS)
-    packed, length = pack_protein_5bit(sequence)
-
-    assert len(packed) == (length * 5 + 7) // 8
-    assert [unpack_protein_5bit(packed, index, length) for index in range(length)] == [
-        PROTEIN_5BIT_CODES[symbol] for symbol in sequence
-    ]
-
-
-def test_protein_5bit_round_trip_all_boundaries() -> None:
-    for length in range(1, 65):
-        sequence = "".join(PROTEIN_SYMBOLS[index % len(PROTEIN_SYMBOLS)] for index in range(length))
-        packed, encoded_length = pack_protein_5bit(sequence)
-        assert [
-            unpack_protein_5bit(packed, index, encoded_length) for index in range(encoded_length)
-        ] == [PROTEIN_5BIT_CODES[symbol] for symbol in sequence]
-
-
-def test_protein_validation() -> None:
-    assert protein_exact_text("m t\ne\tyk") == "MTEYK"
-
-    with pytest.raises(
-        ValueError,
-        match="Unsupported amino-acid symbol '@' at position 3",
-    ):
-        pack_protein_5bit("MT@K")
-
-
-# ---------------------------------------------------------------------------
-# Codecs and storage
-# ---------------------------------------------------------------------------
-
-
-def test_exact_nucleotide_codec_packs_canonical_target() -> None:
-    target = NucleotideCodec().encode_target("ACGTU")
-
-    assert isinstance(target, PackedTarget)
-    assert target.encoding is TargetEncoding.NUCLEOTIDE_2BIT_CODE
-    assert len(target) == 5
-    assert len(target.data) == 2
-    assert [target.symbol_at(index) for index in range(len(target))] == [0, 1, 2, 3, 3]
-
-
-def test_exact_nucleotide_codec_uses_five_bits_for_iupac_target() -> None:
-    sequence = "ANRY-."
-    target = NucleotideCodec().encode_target(sequence)
-
-    assert isinstance(target, PackedTarget)
-    assert target.encoding is TargetEncoding.NUCLEOTIDE_EXACT_5BIT
-    assert len(target.data) == (len(sequence) * 5 + 7) // 8
-    assert [target.symbol_at(index) for index in range(len(target))] == [
-        NUCLEOTIDE_EXACT_CODES[symbol] for symbol in sequence
-    ]
-
-
-def test_iupac_codec_packs_canonical_target_as_masks() -> None:
-    target = IupacNucleotideCodec().encode_target("ACGTU")
-
-    assert isinstance(target, PackedTarget)
-    assert target.encoding is TargetEncoding.NUCLEOTIDE_2BIT_MASK
-    assert [target.symbol_at(index) for index in range(len(target))] == [1, 2, 4, 8, 8]
-
-
-def test_iupac_codec_uses_validity_and_gap_bitmaps_for_mixed_target() -> None:
-    sequence = "ANRY-."
-    target = IupacNucleotideCodec().encode_target(sequence)
-
-    assert isinstance(target, PackedTarget)
-    assert target.encoding is TargetEncoding.NUCLEOTIDE_2BIT_VALID_GAP_MASK
-    assert [target.symbol_at(index) for index in range(len(target))] == [
-        NUCLEOTIDE_IUPAC_TARGET_MASKS[symbol] for symbol in sequence
-    ]
-
-
-def test_iupac_codec_uses_full_masks_for_symmetric_target() -> None:
-    sequence = "ANRY-."
-    target = IupacNucleotideCodec(allow_target_ambiguity=True).encode_target(sequence)
-
-    assert isinstance(target, PackedTarget)
-    assert target.encoding is TargetEncoding.NUCLEOTIDE_IUPAC_5BIT_MASK
-    assert [target.symbol_at(index) for index in range(len(target))] == [
-        NUCLEOTIDE_IUPAC_QUERY_MASKS[symbol] for symbol in sequence
-    ]
-
-
-def test_iupac_codec_uses_three_bits_per_base_without_gaps() -> None:
-    sequence = "ACGT" + "N" * 12
-    target = IupacNucleotideCodec().encode_target(sequence)
-
-    assert target.encoding is TargetEncoding.NUCLEOTIDE_2BIT_VALID_MASK
-    assert len(target.data) == (len(sequence) + 3) // 4 + (len(sequence) + 7) // 8
-
-
-def test_protein_codec_uses_packed_5bit_target() -> None:
-    sequence = "MTEYKLVVVGAGGVGKSAL"
-    target = ProteinCodec().encode_target(sequence)
-
-    assert isinstance(target, PackedTarget)
-    assert target.encoding is TargetEncoding.PROTEIN_5BIT
-    assert len(target.data) == (len(sequence) * 5 + 7) // 8
-    assert [target.symbol_at(index) for index in range(len(target))] == [
-        PROTEIN_5BIT_CODES[symbol] for symbol in sequence
-    ]
-
-
-def test_packed_targets_reject_padding_indexes() -> None:
-    nucleotide_target = NucleotideCodec().encode_target("ACG")
-    protein_target = ProteinCodec().encode_target("MTE")
-
-    with pytest.raises(IndexError):
-        nucleotide_target.symbol_at(3)
-    with pytest.raises(IndexError):
-        protein_target.symbol_at(3)
-
-
-# ---------------------------------------------------------------------------
-# Planner and exact serial backend
-# ---------------------------------------------------------------------------
-
-
-def test_planner_uses_native_exact_matcher_for_serial_exact_modes() -> None:
-    nucleotide = SearchPlanner().plan(SearchQuery("ATG"), jobs=1, chunk_size=100)
-    protein = SearchPlanner().plan(
-        SearchQuery("MTE", sequence_type=SequenceType.AMINO_ACID),
-        jobs=1,
-        chunk_size=100,
-    )
-
-    assert isinstance(nucleotide.matcher, ExactMatcher)
-    assert isinstance(protein.matcher, ExactMatcher)
-
-
-def test_planner_uses_window_matcher_for_serial_iupac() -> None:
-    plan = SearchPlanner().plan(SearchQuery("ATN", ambig=True), jobs=1, chunk_size=100)
-    assert isinstance(plan.matcher, WindowMatcher)
+def test_shared_compatibility_semantics() -> None:
+    assert set(compatible_symbols("N", AmbigMode.QUERY)) == set(b"ACGTU")
+    assert set(compatible_symbols("N", AmbigMode.NONE)) == set(b"N")
+    assert ord("N") in compatible_symbols("A", AmbigMode.BOTH)
+    assert ord("N") not in compatible_symbols("A", AmbigMode.QUERY)
+    assert set(compatible_symbols("-", AmbigMode.BOTH)) == set(b"-.")
 
 
 def test_search_query_ambig_alias_selects_query_mode() -> None:
     query = SearchQuery("ATN", ambig=True)
-
     assert query.ambig is True
     assert query.ambig_mode is AmbigMode.QUERY
 
 
-def test_planner_uses_symmetric_iupac_codec_for_both_mode() -> None:
-    query = SearchQuery("AAA", ambig_mode=AmbigMode.BOTH)
-    plan = SearchPlanner().plan(query, jobs=1, chunk_size=100)
-
-    assert isinstance(plan.matcher, WindowMatcher)
-    assert isinstance(plan.matcher.codec, IupacNucleotideCodec)
-    assert plan.matcher.codec.allow_target_ambiguity is True
-
-
-def test_planner_uses_chunked_matcher_when_jobs_exceed_one() -> None:
-    plan = SearchPlanner().plan(SearchQuery("ATG"), jobs=2, chunk_size=100)
-    assert isinstance(plan.matcher, ChunkedProcessMatcher)
+@pytest.mark.parametrize("jobs", [1, 2])
+def test_planner_uses_one_native_matcher(jobs: int) -> None:
+    for mode in AmbigMode:
+        matcher = SearchPlanner().plan(SearchQuery("ATG", ambig_mode=mode), jobs, 100).matcher
+        assert isinstance(matcher, NativeMatcher)
+        assert matcher.workers == jobs
+        assert matcher.chunk_size == 100
 
 
 def test_default_mode_is_exact_nucleotide() -> None:
@@ -484,7 +245,7 @@ def test_circular_protein_match() -> None:
 
 
 # ---------------------------------------------------------------------------
-# Chunked parity across all storage representations
+# Chunked search parity
 # ---------------------------------------------------------------------------
 
 
@@ -500,7 +261,7 @@ def assert_chunked_matches_serial(
     return chunked_hits
 
 
-def test_chunked_exact_nucleotide_packed_target() -> None:
+def test_chunked_exact_canonical_nucleotide() -> None:
     hits = assert_chunked_matches_serial(
         SequenceRecord("seq1", "AAAAATGCAAAAA"),
         SearchQuery("TGCA"),
@@ -509,7 +270,7 @@ def test_chunked_exact_nucleotide_packed_target() -> None:
     assert hit_values(hits) == [(6, 9, "TGCA")]
 
 
-def test_chunked_exact_nucleotide_five_bit_target() -> None:
+def test_chunked_exact_literal_ambiguity() -> None:
     assert_chunked_matches_serial(
         SequenceRecord("seq1", "ATGNATGA"),
         SearchQuery("ATGN"),
@@ -517,7 +278,7 @@ def test_chunked_exact_nucleotide_five_bit_target() -> None:
     )
 
 
-def test_chunked_iupac_packed_target() -> None:
+def test_chunked_iupac_canonical_target() -> None:
     assert_chunked_matches_serial(
         SequenceRecord("seq1", "ATGAATGT"),
         SearchQuery("ATGN", ambig=True),
@@ -525,7 +286,7 @@ def test_chunked_iupac_packed_target() -> None:
     )
 
 
-def test_chunked_iupac_validity_and_gap_bitmaps() -> None:
+def test_chunked_iupac_gaps() -> None:
     assert_chunked_matches_serial(
         SequenceRecord("seq1", "A-CATGNA.C"),
         SearchQuery("A.C", ambig=True),
@@ -551,7 +312,7 @@ def test_chunked_symmetric_iupac_target_matches_serial() -> None:
     assert hit_values(hits) == [(1, 5, "NNANN")]
 
 
-def test_chunked_protein_5bit_target() -> None:
+def test_chunked_protein() -> None:
     hits = assert_chunked_matches_serial(
         SequenceRecord("protein", "AAAAAMTEYKAAAAA"),
         SearchQuery("MTEYK", sequence_type=SequenceType.AMINO_ACID),

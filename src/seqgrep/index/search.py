@@ -79,7 +79,8 @@ def _starts(store: RecordStore, seeds: tuple[Seed, ...], length: int,
     n = store.info.length
     linear_hi = min(hi, max(0, n - length + 1))
     if lo < linear_hi:
-        first = min(seeds, key=lambda seed: _estimate(store, seed, lo, linear_hi))
+        first = (seeds[0] if len(seeds) == 1 else
+                 min(seeds, key=lambda seed: _estimate(store, seed, lo, linear_hi)))
         for pos in _seed_starts(store, first, lo + first.offset,
                                 linear_hi + first.offset):
             start = pos - first.offset
@@ -133,13 +134,12 @@ class GenomeIndex:
     def _compiled(self, query: SearchQuery) -> tuple[tuple[str, tuple[Seed, ...]], ...]:
         if query.sequence_type is not SequenceType.NUCLEOTIDE:
             raise ValueError("Persistent index supports nucleotide motifs only")
-        patterns = [("+", query.pattern)]
-        if query.revcomp:
-            # Validate before invoking the existing reverse complement routine.
-            compile_pattern(query.pattern, query.ambig_mode)
-            patterns.append(("-", reverse_complement_nucleotide(query.pattern)))
-        return tuple((strand, compile_seeds(compile_pattern(pattern, query.ambig_mode)))
-                     for strand, pattern in patterns)
+        forward = compile_seeds(compile_pattern(query.pattern, query.ambig_mode))
+        if not query.revcomp:
+            return (("+", forward),)
+        reverse = reverse_complement_nucleotide(query.pattern)
+        backward = compile_seeds(compile_pattern(reverse, query.ambig_mode))
+        return (("+", forward), ("-", backward))
 
     def _ranges(self, record: str | None, start: int, end: int | None
                 ) -> Iterator[tuple[RecordInfo, int, int]]:

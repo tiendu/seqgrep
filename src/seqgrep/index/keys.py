@@ -6,6 +6,7 @@ from collections.abc import Iterator
 from dataclasses import dataclass
 
 from ..alphabets import (
+    NUCLEOTIDE_2BIT_CODES,
     NUCLEOTIDE_EXACT_CODES,
     NUCLEOTIDE_IUPAC_QUERY_MASKS,
     NUCLEOTIDE_IUPAC_TARGET_MASKS,
@@ -16,7 +17,7 @@ K = 8
 KEY_COUNT = 1 << (2 * K)
 KEY_MASK = KEY_COUNT - 1
 BASES = b"ACGT"
-_CODE = bytes({65: 0, 67: 1, 71: 2, 84: 3, 85: 3}.get(i, 255) for i in range(256))
+_CODE = bytes(NUCLEOTIDE_2BIT_CODES.get(chr(i), 255) for i in range(256))
 ALPHABET = frozenset(NUCLEOTIDE_EXACT_CODES)
 
 

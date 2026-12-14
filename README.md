@@ -35,7 +35,7 @@ seqgrep ATGNNRY genome.fa --ambig
 Select amino-acid mode for proteins:
 
 ```bash
-seqgrep MTEYK proteins.faa --sequence-type amino-acid
+seqgrep MTEYK proteins.faa --format fasta --sequence-type amino-acid
 seqgrep LVVVG proteins.fa.gz -t amino-acid --jobs 4
 ```
 
@@ -132,27 +132,19 @@ enabled, so `--ambig` and `--ambig-mode` are nucleotide-only.
 
 ## Execution and storage
 
-`seqgrep` chooses the backend automatically:
+For repeated nucleotide motif queries, build a persistent index once and search
+its `.sgi` directory. Unindexed inputs use the shared native scanner:
 
 ```text
-exact nucleotide, jobs=1     native string search
-exact amino acid, jobs=1     native string search
-IUPAC nucleotide, jobs=1     encoded compatibility scanner
-any mode, jobs>1             packed shared-memory scanner
+persistent nucleotide index  rolling 2-bit 8-mer / Shift-And key matching
+raw exact nucleotide/protein native bytes.find
+raw IUPAC nucleotide         fixed-width overlapping regex
+raw input, jobs>1            same native kernels, bounded worker batches
 ```
 
-Packed target representations:
-
-```text
-canonical nucleotide          2 bits/base
-exact mixed nucleotide        5 bits/symbol
-query-mode mixed target       2-bit bases + validity/gap bitmaps
-both-mode mixed target        5-bit IUPAC masks
-protein                       5 bits/residue
-```
-
-Queries remain unpacked because they are usually short and faster to access as
-one code or mask per byte.
+Small raw records stay serial, even when multiple workers are requested.
+Legacy packed-target representations have been removed. The 2-bit encoding
+is used only for rolling nucleotide index keys.
 
 ## Features
 
@@ -164,7 +156,8 @@ one code or mask per byte.
 - FASTA and multiline FASTQ input
 - plain text and gzip input
 - overlapping matches
-- packed shared-memory multiprocessing
+- persistent disk-backed nucleotide motif index
+- bounded native-scan multiprocessing
 - compact worker result transfer for repetitive queries
 - TSV output with 1-based inclusive coordinates
 
@@ -181,6 +174,8 @@ seqgrep [-h]
         [--format {auto,fasta,fastq}]
         [-j JOBS]
         [--chunk-size CHUNK_SIZE]
+        [--record RECORD | --region RECORD:START-END]
+        [--count] [--limit LIMIT]
         [--version]
         pattern input
 ```
@@ -255,10 +250,10 @@ make typecheck
 ## Internal organization
 
 ```text
-alphabets.py  symbol tables, validation, masks, packing, unpacking
-codecs.py     matching semantics and target representation selection
-exact.py      native exact serial search
-window.py     serial IUPAC compatibility search
-chunked.py    packed shared-memory multiprocessing search
-planner.py    backend selection
+alphabets.py     symbol tables, validation, compatibility masks
+scan.py          native exact/IUPAC scan, bounded multiprocessing
+planner.py       raw-input matcher configuration
+index/keys.py     rolling keys and Shift-And key matching
+index/storage.py  disk-backed reference and postings
+index/search.py   indexed positional reconstruction and API
 ```
